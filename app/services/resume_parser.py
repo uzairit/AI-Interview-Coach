@@ -11,16 +11,25 @@ class ResumeParseError(RuntimeError):
         self.message = message
 
 
-def validate_pdf_header(path: Path) -> None:
-    with path.open("rb") as file:
-        if file.read(5) != b"%PDF-":
-            raise ResumeParseError("INVALID_PDF", "The file is not a valid PDF.")
+def validate_pdf_header(source: Path | bytes) -> None:
+    if isinstance(source, bytes):
+        header = source[:5]
+    else:
+        with source.open("rb") as file:
+            header = file.read(5)
+    if header != b"%PDF-":
+        raise ResumeParseError("INVALID_PDF", "The file is not a valid PDF.")
 
 
-def extract_pdf_text(path: Path) -> str:
-    validate_pdf_header(path)
+def extract_pdf_text(source: Path | bytes) -> str:
+    validate_pdf_header(source)
     try:
-        with fitz.open(path) if isinstance(path, Path) else fitz.open(str(path)) as document:
+        document_context = (
+            fitz.open(stream=source, filetype="pdf")
+            if isinstance(source, bytes)
+            else fitz.open(source)
+        )
+        with document_context as document:
             if document.is_encrypted:
                 raise ResumeParseError("ENCRYPTED_PDF", "Encrypted PDFs are not supported.")
             pages = [page.get_text("text") for page in document]

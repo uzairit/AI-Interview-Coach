@@ -27,11 +27,10 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-Create a `.env` file in the project root and set a unique, strong `APP_SECRET_KEY`. Add the optional provider settings you need:
+Create a `.env` file in the project root and add the optional provider settings you need:
 
 ```dotenv
 APP_ENV=development
-APP_SECRET_KEY=replace-with-a-long-random-secret
 GROQ_API_KEY=
 GROQ_MODEL=llama-3.3-70b-versatile
 BEYOND_PRESENCE_ENABLED=false
@@ -41,6 +40,24 @@ BEY_EXTERNAL_LLM_API_ID=
 ```
 
 The app uses SQLite at `sqlite:///./ai_interview.db` by default and stores uploaded resumes in `./uploads`. Do not commit `.env`, the database, or uploaded files.
+
+## Hosted persistence
+
+For hosted deployments, the backend can use PostgreSQL and Supabase Storage instead of local SQLite and the local filesystem. Configure these values in the hosting provider's secret/environment-variable dashboard, not in source control:
+
+```dotenv
+DATABASE_URL=postgresql://...
+RESUME_STORAGE_BACKEND=supabase
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your-server-only-service-role-key
+SUPABASE_STORAGE_BUCKET=resumes
+```
+
+Create a **private** Supabase Storage bucket named `resumes` (or set `SUPABASE_STORAGE_BUCKET` to the bucket name you chose). The service-role key grants elevated storage access; keep it only in the backend environment and never expose it to Streamlit/browser code. The backend uses PostgreSQL through psycopg and uploads resume PDFs to the configured bucket. Local SQLite and `./uploads` remain the defaults for development.
+
+`SUPABASE_STORAGE_BUCKET` defaults to `resumes`. `GROQ_API_KEY` is optional and enables the AI provider; without it, supported fallback behavior is used. Video-provider settings are optional. `APP_SECRET_KEY` is defined in application configuration but is not currently read by backend services.
+
+The Supabase Free plan has usage limits and may pause projects after inactivity. Configure the Render service and Supabase project in their dashboards before using these settings; no provider resources or secrets are created by this repository.
 
 Start the API in one PowerShell terminal:
 

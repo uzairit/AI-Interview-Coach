@@ -21,6 +21,15 @@ def test_extract_pdf_text(tmp_path: Path):
     assert "Python developer" in text
 
 
+def test_extract_pdf_text_from_bytes(tmp_path: Path):
+    path = tmp_path / "resume.pdf"
+    create_pdf(path, "Python developer with SQL experience. " * 8)
+
+    text = extract_pdf_text(path.read_bytes())
+
+    assert "Python developer" in text
+
+
 def test_reject_non_pdf(tmp_path: Path):
     path = tmp_path / "resume.pdf"
     path.write_text("not a pdf")

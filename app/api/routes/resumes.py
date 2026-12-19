@@ -1,7 +1,7 @@
-from pathlib import Path
+import logging
 import uuid
+from pathlib import Path
 
-import fitz
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
@@ -14,8 +14,10 @@ from app.schemas.resume import ResumeProfile
 from app.services.groq_client import GroqError
 from app.services.resume_analyzer import analyze_resume
 from app.services.resume_parser import ResumeParseError, extract_pdf_text
+from app.services.resume_storage import ResumeStorage, ResumeStorageError
 
 router = APIRouter(prefix="/resumes", tags=["resumes"])
+logger = logging.getLogger(__name__)
 
 
 def owned_candidate(db: Session, token: str) -> Candidate:
@@ -36,24 +38,28 @@ def upload_resume(
         raise HTTPException(status_code=400, detail={"code": "INVALID_MIME_TYPE", "message": "The uploaded file is not a PDF."})
 
     db = SessionLocal()
-    candidate = owned_candidate(db, token)
-    storage = Path(settings.resume_storage_dir)
-    storage.mkdir(parents=True, exist_ok=True)
+    storage: ResumeStorage | None = None
     resume_id = str(uuid.uuid4())
     storage_key = f"{resume_id}.pdf"
-    path = storage / storage_key
     max_bytes = settings.max_resume_size_mb * 1024 * 1024
     size = 0
+    content = bytearray()
+    storage_attempted = False
+    committed = False
     try:
-        with path.open("wb") as output:
-            while chunk := file.file.read(1024 * 1024):
-                size += len(chunk)
-                if size > max_bytes:
-                    raise HTTPException(status_code=413, detail={"code": "FILE_TOO_LARGE", "message": f"PDF must be no larger than {settings.max_resume_size_mb} MB."})
-                output.write(chunk)
-        text = extract_pdf_text(path)
+        storage = ResumeStorage()
+        candidate = owned_candidate(db, token)
+        while chunk := file.file.read(1024 * 1024):
+            size += len(chunk)
+            if size > max_bytes:
+                raise HTTPException(status_code=413, detail={"code": "FILE_TOO_LARGE", "message": f"PDF must be no larger than {settings.max_resume_size_mb} MB."})
+            content.extend(chunk)
+        pdf_content = bytes(content)
+        text = extract_pdf_text(pdf_content)
         text = text[:settings.max_resume_text_chars]
         profile, usage = analyze_resume(text)
+        storage_attempted = True
+        storage.store(storage_key, pdf_content, file.content_type)
         resume = Resume(
             id=resume_id,
             candidate_id=candidate.id,
@@ -67,6 +73,7 @@ def upload_resume(
         )
         db.add(resume)
         db.commit()
+        committed = True
         db.refresh(resume)
         return {
             "resume_id": resume.id,
@@ -74,16 +81,19 @@ def upload_resume(
             "profile": resume.parsed_profile,
         }
     except ResumeParseError as exc:
-        if path.exists():
-            path.unlink()
         raise HTTPException(status_code=400, detail={"code": exc.code, "message": exc.message})
     except GroqError as exc:
         raise HTTPException(status_code=502, detail={"code": exc.code, "message": exc.message})
+    except ResumeStorageError as exc:
+        raise HTTPException(status_code=502, detail={"code": exc.code, "message": exc.message})
     except HTTPException:
-        if path.exists():
-            path.unlink()
         raise
     finally:
+        if storage_attempted and not committed and storage:
+            try:
+                storage.delete(storage_key)
+            except ResumeStorageError:
+                logger.exception("Could not remove incomplete resume upload %s", storage_key)
         db.close()
 
 
